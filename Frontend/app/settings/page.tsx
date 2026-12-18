@@ -1,451 +1,850 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
-import {
-  UserRound,
-  ShieldCheck,
-  Mail,
-  BriefcaseBusiness,
-  Save,
-  RotateCcw,
-  CheckCircle2,
-  AlertCircle,
-  Pencil,
-  Settings2,
-} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
-type Profile = {
-  fullName: string;
+type UserRole = "admin" | "manager" | "manager2" | "employee";
+
+type ManagedUser = {
+
+  id: number;
+
+  full_name: string;
+
   email: string;
-  role: "Manager" | "Admin";
+
+  role: UserRole;
+
+  requested_role: string;
+
+  approval_status: string;
+
+  is_active: boolean;
+
 };
 
-const DEFAULT_PROFILE: Profile = {
-  fullName: "",
-  email: "",
-  role: "Manager",
+type RegistrationRequest = {
+
+  id: number;
+
+  full_name: string;
+
+  email: string;
+
+  requested_role: string;
+
+  approval_status: string;
+
+  created_at: string | null;
+
 };
 
-const STORAGE_KEY = "ai-security-settings-profile";
+const API_BASE = (
 
-function SettingsCard({
-  title,
-  description,
-  icon,
-  children,
-}: {
-  title: string;
-  description: string;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="mb-6 flex items-start gap-3">
-        <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
-          {icon}
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-          <p className="mt-1 text-sm text-slate-500">{description}</p>
-        </div>
-      </div>
-      {children}
-    </section>
-  );
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
+
+).replace(/\/+$/, "");
+
+function roleLabel(role: string) {
+
+  const labels: Record<string, string> = {
+
+    admin: "Admin",
+
+    manager: "User1",
+
+    manager2: "Manager 2",
+
+    employee: "Employee",
+
+  };
+
+  return labels[role] || role;
+
+}
+
+function displayUserName(user: ManagedUser) {
+  // The database still has the old full_name "Manager 1" for this account.
+  // Show the updated display name without changing backend data.
+  if (
+    user.email?.trim().toLowerCase() === "user1@gmail.com" ||
+    user.full_name?.trim().toLowerCase() === "manager 1"
+  ) {
+    return "User 1";
+  }
+
+  if (user.full_name?.trim()) return user.full_name;
+
+  if (user.role === "manager") return "User 1";
+  if (user.role === "manager2") return "Manager 2";
+
+  return user.email || `User ${user.id}`;
 }
 
 export default function SettingsPage() {
-  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
-  const [savedProfile, setSavedProfile] = useState<Profile>(DEFAULT_PROFILE);
-  const [editingName, setEditingName] = useState(false);
-  const [editingEmail, setEditingEmail] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+
+  const [users, setUsers] = useState<ManagedUser[]>([]);
+
+  const [requests, setRequests] = useState<RegistrationRequest[]>([]);
+
+  const [loading, setLoading] = useState(true);
+
+  const [saving, setSaving] = useState(false);
+
+  const [error, setError] = useState("");
+
   const [message, setMessage] = useState("");
-  const [messageType, setMessageType] = useState<"success" | "error">("success");
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
+  const [editingUser, setEditingUser] =
 
-      if (stored) {
-        const parsed = JSON.parse(stored);
+    useState<ManagedUser | null>(null);
 
-        const restored: Profile = {
-          fullName: String(parsed.fullName ?? ""),
-          email: String(parsed.email ?? ""),
-          role: parsed.role === "Admin" ? "Admin" : "Manager",
-        };
+  const [selectedRole, setSelectedRole] =
 
-        setProfile(restored);
-        setSavedProfile(restored);
-      }
-    } catch {
-      setMessage("Could not read the saved browser profile.");
-      setMessageType("error");
-    } finally {
-      setLoaded(true);
+    useState<UserRole>("manager");
+
+  const getToken = () =>
+
+    localStorage.getItem("token") ||
+
+    localStorage.getItem("access_token");
+
+  const apiRequest = async (
+
+    endpoint: string,
+
+    options: RequestInit = {}
+
+  ) => {
+
+    const token = getToken();
+
+    if (!token) {
+
+      throw new Error("Login session not found. Please login again.");
+
     }
+
+    const response = await fetch(`${API_BASE}${endpoint}`, {
+
+      ...options,
+
+      headers: {
+
+        Accept: "application/json",
+
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+
+        Authorization: `Bearer ${token}`,
+
+        ...options.headers,
+
+      },
+
+      cache: "no-store",
+
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+
+      throw new Error(
+
+        data.detail || `Request failed with HTTP ${response.status}`
+
+      );
+
+    }
+
+    return data;
+
+  };
+
+  const loadSettingsData = useCallback(async () => {
+
+    setLoading(true);
+
+    setError("");
+
+    try {
+
+      const [userData, requestData] = await Promise.all([
+
+        apiRequest("/admin/users"),
+
+        apiRequest("/admin/registrations/pending"),
+
+      ]);
+
+      setUsers(userData.users || []);
+
+      setRequests(requestData.requests || []);
+
+    } catch (err) {
+
+      setError(
+
+        err instanceof Error
+
+          ? err.message
+
+          : "Could not load user management data."
+
+      );
+
+    } finally {
+
+      setLoading(false);
+
+    }
+
   }, []);
 
-  function updateProfile<K extends keyof Profile>(
-    key: K,
-    value: Profile[K]
-  ) {
-    setProfile((current) => ({ ...current, [key]: value }));
+  useEffect(() => {
+
+    void loadSettingsData();
+
+  }, [loadSettingsData]);
+
+  // ----------------------------------------------------------
+
+  // OPEN ROLE EDITOR
+
+  // ----------------------------------------------------------
+
+  function openRoleEditor(user: ManagedUser) {
+
+    setEditingUser(user);
+
+    setSelectedRole(user.role);
+
     setMessage("");
+
+    setError("");
+
   }
 
-  function saveSettings() {
-    const fullName = profile.fullName.trim();
-    const email = profile.email.trim();
+  // ----------------------------------------------------------
 
-    if (!fullName) {
-      setMessage("Please enter your full name.");
-      setMessageType("error");
-      setEditingName(true);
-      return;
-    }
+  // UPDATE ROLE
 
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setMessage("Please enter a valid email address.");
-      setMessageType("error");
-      setEditingEmail(true);
-      return;
-    }
+  // ----------------------------------------------------------
 
-    const cleaned: Profile = {
-      fullName,
-      email,
-      role: profile.role,
-    };
+  async function saveRole() {
+
+    if (!editingUser) return;
+
+    setSaving(true);
+
+    setError("");
+
+    setMessage("");
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
-      setProfile(cleaned);
-      setSavedProfile(cleaned);
-      setEditingName(false);
-      setEditingEmail(false);
-      setMessage("Settings saved in this browser.");
-      setMessageType("success");
-    } catch {
-      setMessage("Could not save settings in this browser.");
-      setMessageType("error");
+
+      await apiRequest(
+
+        `/admin/users/${editingUser.id}/role`,
+
+        {
+
+          method: "PATCH",
+
+          body: JSON.stringify({
+
+            role: selectedRole,
+
+          }),
+
+        }
+
+      );
+
+      setMessage(
+
+        `${editingUser.email} role updated successfully.`
+
+      );
+
+      setEditingUser(null);
+
+      await loadSettingsData();
+
+    } catch (err) {
+
+      setError(
+
+        err instanceof Error ? err.message : "Role update failed."
+
+      );
+
+    } finally {
+
+      setSaving(false);
+
     }
+
   }
 
-  function resetChanges() {
-    setProfile(savedProfile);
-    setEditingName(false);
-    setEditingEmail(false);
+  // ----------------------------------------------------------
+
+  // APPROVE REGISTRATION
+
+  // ----------------------------------------------------------
+
+  async function approveUser(userId: number) {
+
+    if (!window.confirm("Approve this registration request?")) {
+
+      return;
+
+    }
+
+    setSaving(true);
+
+    setError("");
+
     setMessage("");
+
+    try {
+
+      await apiRequest(
+
+        `/admin/registrations/${userId}/approve`,
+
+        {
+
+          method: "POST",
+
+        }
+
+      );
+
+      setMessage("Registration approved successfully.");
+
+      await loadSettingsData();
+
+    } catch (err) {
+
+      setError(
+
+        err instanceof Error ? err.message : "Approval failed."
+
+      );
+
+    } finally {
+
+      setSaving(false);
+
+    }
+
   }
 
-  if (!loaded) {
+  // ----------------------------------------------------------
+
+  // REJECT REGISTRATION
+
+  // ----------------------------------------------------------
+
+  async function rejectUser(userId: number) {
+
+    if (!window.confirm("Reject this registration request?")) {
+
+      return;
+
+    }
+
+    setSaving(true);
+
+    setError("");
+
+    setMessage("");
+
+    try {
+
+      await apiRequest(
+
+        `/admin/registrations/${userId}/reject`,
+
+        {
+
+          method: "POST",
+
+        }
+
+      );
+
+      setMessage("Registration rejected.");
+
+      await loadSettingsData();
+
+    } catch (err) {
+
+      setError(
+
+        err instanceof Error ? err.message : "Rejection failed."
+
+      );
+
+    } finally {
+
+      setSaving(false);
+
+    }
+
+  }
+
+  // ----------------------------------------------------------
+
+  // LOADING
+
+  // ----------------------------------------------------------
+
+  if (loading) {
+
     return (
+
       <main className="flex min-h-screen items-center justify-center bg-slate-50">
-        <p className="text-sm text-slate-500">Loading settings...</p>
+
+        <p className="text-sm text-slate-500">
+
+          Loading user management...
+
+        </p>
+
       </main>
+
     );
+
   }
 
-  const initials = profile.fullName
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0].toUpperCase())
-    .join("");
+  // ----------------------------------------------------------
+
+  // PAGE
+
+  // ----------------------------------------------------------
 
   return (
-    <main className="min-h-screen w-full overflow-x-hidden bg-gradient-to-br from-sky-50 via-cyan-50 to-blue-100 p-4 text-slate-900 sm:p-7">
-      <div className="mx-auto w-full max-w-5xl">
-        {/* Page heading */}
-        <header className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-700">
-              <Settings2 size={17} />
-              Account configuration
-            </div>
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
-              Settings
-            </h1>
-            <p className="mt-2 text-sm text-slate-600 sm:text-base">
-              Manage your profile and account preferences.
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2 self-start rounded-xl border border-white bg-white/80 px-4 py-3 shadow-sm">
-            <ShieldCheck className="text-emerald-600" size={21} />
-            <div>
-              <p className="text-sm font-bold">Profile settings</p>
-              <p className="text-xs text-slate-500">Personal information</p>
-            </div>
-          </div>
+    <main className="min-h-screen bg-slate-50 p-4 text-slate-900 sm:p-7">
+
+      <div className="mx-auto max-w-7xl space-y-7">
+
+        {/* PAGE HEADER */}
+
+        <header>
+
+          <h1 className="text-3xl font-bold">
+
+            Admin Settings
+
+          </h1>
+
+          <p className="mt-2 text-sm text-slate-500">
+
+            Manage user accounts, roles and registration approvals.
+
+          </p>
+
         </header>
 
-        {/* Profile overview */}
-        <section className="mb-6 overflow-hidden rounded-2xl border border-white bg-white shadow-sm">
-          <div className="h-2 bg-gradient-to-r from-blue-600 via-cyan-500 to-emerald-400" />
+        {/* MESSAGES */}
 
-          <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-7">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-blue-100 text-2xl font-extrabold text-blue-700 ring-4 ring-blue-50">
-              {initials || <UserRound size={30} />}
-            </div>
+        {error && (
 
-            <div className="min-w-0 flex-1">
-              <h2 className="break-words text-xl font-extrabold">
-                {profile.fullName || "Your full name"}
-              </h2>
-              <p className="mt-1 break-all text-sm text-slate-500">
-                {profile.email || "Add your email address"}
-              </p>
-              <span className="mt-3 inline-flex rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
-                {profile.role}
-              </span>
-            </div>
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
 
-            <button
-              type="button"
-              onClick={() => {
-                setEditingName(true);
-                document.getElementById("full-name")?.focus();
-              }}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50"
-            >
-              <Pencil size={15} />
-              Edit profile
-            </button>
+            {error}
+
           </div>
+
+        )}
+
+        {message && (
+
+          <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
+
+            {message}
+
+          </div>
+
+        )}
+
+        {/* USER MANAGEMENT */}
+
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+
+          <div className="border-b border-slate-100 p-5">
+
+            <h2 className="text-lg font-bold">
+
+              User & Role Management
+
+            </h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+
+              View and update manager account roles.
+
+            </p>
+
+          </div>
+
+          <div className="overflow-x-auto">
+
+            <table className="w-full min-w-[750px] text-left text-sm">
+
+              <thead className="bg-slate-50 text-slate-600">
+
+                <tr>
+
+                  <th className="px-5 py-4 font-semibold">Name</th>
+
+                  <th className="px-5 py-4 font-semibold">Gmail</th>
+
+                  <th className="px-5 py-4 font-semibold">Current Role</th>
+
+                  <th className="px-5 py-4 font-semibold">Updated Role</th>
+
+                  <th className="px-5 py-4 font-semibold">Action</th>
+
+                </tr>
+
+              </thead>
+
+              <tbody className="divide-y divide-slate-100">
+
+                {users
+
+                  .filter((user) => user.approval_status === "APPROVED")
+
+                  .map((user) => (
+
+                    <tr key={user.id} className="hover:bg-slate-50">
+
+                      <td className="px-5 py-4 font-medium">
+
+                        {displayUserName(user)}
+
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+
+                        {user.email}
+
+                      </td>
+
+                      <td className="px-5 py-4">
+
+                        {roleLabel(user.role)}
+
+                      </td>
+
+                      <td className="px-5 py-4">
+
+                        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+
+                          {roleLabel(user.role)}
+
+                        </span>
+
+                      </td>
+
+                      <td className="px-5 py-4">
+
+                        <button
+
+                          type="button"
+
+                          onClick={() => openRoleEditor(user)}
+
+                          className="font-semibold text-blue-600 hover:text-blue-800"
+
+                        >
+
+                          Edit
+
+                        </button>
+
+                      </td>
+
+                    </tr>
+
+                  ))}
+
+                {users.filter(
+
+                  (user) => user.approval_status === "APPROVED"
+
+                ).length === 0 && (
+
+                  <tr>
+
+                    <td
+
+                      colSpan={5}
+
+                      className="px-5 py-8 text-center text-slate-500"
+
+                    >
+
+                      No approved users found.
+
+                    </td>
+
+                  </tr>
+
+                )}
+
+              </tbody>
+
+            </table>
+
+          </div>
+
         </section>
 
-        <div className="grid grid-cols-1 gap-6">
-          {/* Profile information */}
-          <SettingsCard
-            title="Personal Information"
-            description="Click a field to edit your information."
-            icon={<UserRound size={22} />}
-          >
-            <div className="space-y-5">
-              {/* Full name */}
-              <div>
-                <label
-                  htmlFor="full-name"
-                  className="mb-2 block text-sm font-semibold text-slate-700"
-                >
-                  Full Name
-                </label>
+        {/* REGISTRATION REQUESTS */}
 
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="relative min-w-0 flex-1">
-                    <UserRound
-                      size={18}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      id="full-name"
-                      type="text"
-                      autoComplete="name"
-                      maxLength={120}
-                      placeholder="Enter your full name"
-                      readOnly={!editingName}
-                      value={profile.fullName}
-                      onClick={() => setEditingName(true)}
-                      onChange={(event) =>
-                        updateProfile("fullName", event.target.value)
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          setEditingName(false);
-                        }
-                      }}
-                      className={`w-full rounded-xl border py-3 pl-10 pr-3 text-sm outline-none transition ${
-                        editingName
-                          ? "border-blue-400 bg-white ring-4 ring-blue-50"
-                          : "cursor-text border-slate-200 bg-slate-50 hover:border-blue-300"
-                      }`}
-                    />
-                  </div>
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingName((value) => !value);
-                      setMessage("");
-                    }}
-                    aria-label="Edit full name"
-                    className="rounded-xl border border-slate-200 p-3 text-slate-600 hover:bg-slate-50"
-                  >
-                    <Pencil size={17} />
-                  </button>
-                </div>
+          <div className="flex items-center justify-between border-b border-slate-100 p-5">
 
-                <p className="mt-2 text-xs text-slate-500">
-                  Click the name field or pencil icon to type your full name.
-                </p>
-              </div>
+            <div>
 
-              {/* Email */}
-              <div>
-                <label
-                  htmlFor="email"
-                  className="mb-2 block text-sm font-semibold text-slate-700"
-                >
-                  Email Address
-                </label>
+              <h2 className="text-lg font-bold">
 
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="relative min-w-0 flex-1">
-                    <Mail
-                      size={18}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      id="email"
-                      type="email"
-                      autoComplete="email"
-                      maxLength={254}
-                      placeholder="Enter your email"
-                      readOnly={!editingEmail}
-                      value={profile.email}
-                      onClick={() => setEditingEmail(true)}
-                      onChange={(event) =>
-                        updateProfile("email", event.target.value)
-                      }
-                      className={`w-full rounded-xl border py-3 pl-10 pr-3 text-sm outline-none transition ${
-                        editingEmail
-                          ? "border-blue-400 bg-white ring-4 ring-blue-50"
-                          : "cursor-text border-slate-200 bg-slate-50 hover:border-blue-300"
-                      }`}
-                    />
-                  </div>
+                Registration Requests
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingEmail((value) => !value);
-                      setMessage("");
-                    }}
-                    aria-label="Edit email"
-                    className="rounded-xl border border-slate-200 p-3 text-slate-600 hover:bg-slate-50"
-                  >
-                    <Pencil size={17} />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </SettingsCard>
+              </h2>
 
-          {/* Role selection */}
-          <SettingsCard
-            title="Role & Access"
-            description="Choose Manager or Admin for the profile display."
-            icon={<BriefcaseBusiness size={22} />}
-          >
-            <label
-              htmlFor="role"
-              className="mb-2 block text-sm font-semibold text-slate-700"
-            >
-              Account Role
-            </label>
+              <p className="mt-1 text-sm text-slate-500">
 
-            <select
-              id="role"
-              value={profile.role}
-              onChange={(event) =>
-                updateProfile(
-                  "role",
-                  event.target.value as Profile["role"]
-                )
-              }
-              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
-            >
-              <option value="Manager">Manager</option>
-              <option value="Admin">Admin</option>
-            </select>
+                Review new user registration requests.
 
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4">
-                <div className="mb-2 flex items-center gap-2 text-blue-700">
-                  <BriefcaseBusiness size={18} />
-                  <h3 className="font-bold">Manager</h3>
-                </div>
-                <p className="text-sm leading-6 text-slate-600">
-                  Intended for permitted day-to-day management and review tasks.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-violet-100 bg-violet-50/70 p-4">
-                <div className="mb-2 flex items-center gap-2 text-violet-700">
-                  <ShieldCheck size={18} />
-                  <h3 className="font-bold">Admin</h3>
-                </div>
-                <p className="text-sm leading-6 text-slate-600">
-                  Intended for authorized administrative configuration and access management.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-              <AlertCircle size={17} className="mt-0.5 shrink-0" />
-              <p>
-                Changing this dropdown only changes the profile setting stored
-                in this browser. Real Admin permissions must be granted and
-                verified by the backend.
               </p>
-            </div>
-          </SettingsCard>
 
-          {/* Save and reset */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-            {message && (
+            </div>
+
+            <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-bold text-orange-700">
+
+              {requests.length} Pending
+
+            </span>
+
+          </div>
+
+          <div className="divide-y divide-slate-100">
+
+            {requests.map((request) => (
+
               <div
-                role="status"
-                className={`mb-4 flex items-start gap-2 rounded-xl border p-3 text-sm ${
-                  messageType === "success"
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-rose-200 bg-rose-50 text-rose-800"
-                }`}
+
+                key={request.id}
+
+                className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between"
+
               >
-                {messageType === "success" ? (
-                  <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-                ) : (
-                  <AlertCircle size={18} className="mt-0.5 shrink-0" />
-                )}
-                {message}
+
+                <div className="min-w-0">
+
+                  <h3 className="font-bold text-slate-900">
+
+                    {request.full_name || "New User"}
+
+                  </h3>
+
+                  <p className="mt-1 break-all text-sm text-slate-500">
+
+                    {request.email}
+
+                  </p>
+
+                  <p className="mt-3 text-sm text-slate-700">
+
+                    Requested Role:{" "}
+
+                    <span className="font-semibold">
+
+                      {roleLabel(request.requested_role)}
+
+                    </span>
+
+                  </p>
+
+                  {request.created_at && (
+
+                    <p className="mt-1 text-xs text-slate-400">
+
+                      Registered:{" "}
+
+                      {new Date(request.created_at).toLocaleString()}
+
+                    </p>
+
+                  )}
+
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+
+                  <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-bold text-orange-700">
+
+                    Pending
+
+                  </span>
+
+                  <button
+
+                    type="button"
+
+                    disabled={saving}
+
+                    onClick={() => approveUser(request.id)}
+
+                    className="rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+
+                  >
+
+                    Approve
+
+                  </button>
+
+                  <button
+
+                    type="button"
+
+                    disabled={saving}
+
+                    onClick={() => rejectUser(request.id)}
+
+                    className="rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+
+                  >
+
+                    Reject
+
+                  </button>
+
+                </div>
+
               </div>
+
+            ))}
+
+            {requests.length === 0 && (
+
+              <div className="p-8 text-center text-sm text-slate-500">
+
+                No pending registration requests.
+
+              </div>
+
             )}
 
-            <div className="flex flex-col-reverse justify-end gap-3 sm:flex-row">
-              <button
-                type="button"
-                onClick={resetChanges}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <RotateCcw size={17} />
-                Reset changes
-              </button>
+          </div>
 
-              <button
-                type="button"
-                onClick={saveSettings}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
+        </section>
+
+        {/* ROLE EDIT MODAL */}
+
+        {editingUser && (
+
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+
+            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+
+              <h2 className="text-xl font-bold">
+
+                Update User Role
+
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-500">
+
+                {editingUser.email}
+
+              </p>
+
+              <label
+
+                htmlFor="updated-role"
+
+                className="mt-6 block text-sm font-semibold"
+
               >
-                <Save size={17} />
-                Save Changes
-              </button>
+
+                Updated Role
+
+              </label>
+
+              <select
+
+                id="updated-role"
+
+                value={selectedRole}
+
+                onChange={(event) =>
+
+                  setSelectedRole(event.target.value as UserRole)
+
+                }
+
+                className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm"
+
+              >
+
+                <option value="manager">Manager</option>
+
+                <option value="manager2">Manager 2</option>
+
+                <option value="employee">Employee</option>
+
+              </select>
+
+              <div className="mt-6 flex justify-end gap-3">
+
+                <button
+
+                  type="button"
+
+                  disabled={saving}
+
+                  onClick={() => setEditingUser(null)}
+
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+
+                >
+
+                  Cancel
+
+                </button>
+
+                <button
+
+                  type="button"
+
+                  disabled={saving}
+
+                  onClick={saveRole}
+
+                  className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                  {saving ? "Saving..." : "Save Changes"}
+
+                </button>
+
+              </div>
+
             </div>
-          </section>
 
-          <p className="px-1 pb-4 text-xs leading-5 text-slate-500">
-            Note: This version saves profile preferences in your current
-            browser only. Connect it to your authenticated backend to sync
-            changes across devices and enforce account roles securely.
-          </p>
-        </div>
+          </div>
+
+        )}
+
       </div>
+
     </main>
+
   );
+
 }

@@ -12,15 +12,14 @@ export default function Navbar() {
         {/* Logo */}
         <Link href="/" className="flex items-center gap-3">
           <div className="flex h-17 w-17 items-center justify-center rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 text-xl font-bold text-white">
-            CDIS
+            FDAS
           </div>
 
           <div>
             <h2 className="text-lg font-bold text-slate-700">
-              Corporate Document system
-            </h2>
+              Financial Documents Analysis System</h2>
             <p className="text-xs text-slate-600">
-              Document Intelligence System
+              Document Analysis System
             </p>
           </div>
         </Link>

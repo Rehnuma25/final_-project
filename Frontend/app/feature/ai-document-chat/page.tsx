@@ -14,7 +14,7 @@ export default function AIDocumentChat() {
 
             <h1 className="mt-8 text-6xl font-extrabold leading-tight text-slate-900">
 
-              Intelligent
+              Intelligent 
 
               <span className="text-cyan-600">
 

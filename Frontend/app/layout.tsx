@@ -9,7 +9,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="transition-colors duration-300">
+      <body
+        suppressHydrationWarning
+        className="transition-colors duration-300"
+      >
         <Providers>
           <ClientLayout>{children}</ClientLayout>
         </Providers>

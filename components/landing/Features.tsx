@@ -94,7 +94,7 @@ export default function Features() {
           </h2>
 
             <p className="mt-5 text-lg text-slate-100 max-w-3xl mx-auto">
-            Our Intelligence platform combines document intelligence,
+            Our  platform combines document intelligence,
             corporately security, advanced search, voice interaction,
             analytics and workflow automation into one unified system.
           </p>

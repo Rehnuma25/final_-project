@@ -29,6 +29,8 @@ type Citation = {
   step: number;
   source_label: string;
   page?: number | null;
+  document_id?: number | null;
+  snippet?: string;
 };
 
 type ChatAttachment = {
@@ -37,6 +39,7 @@ type ChatAttachment = {
   document_id?: number | null;
   filename: string;
   content_type?: string | null;
+  file_url?: string | null;
   created_at?: string;
 };
 
@@ -46,6 +49,11 @@ type Message = {
   content: string;
   created_at: string;
   citations?: Citation[];
+  report_url?: string | null;
+  report_requested?: boolean;
+  needs_human_review?: boolean;
+  human_review_required?: boolean;
+  needs_review?: boolean;
   attachments?: {
     id: number;
     filename: string;
@@ -132,6 +140,15 @@ async function readResponse(
     return text;
   }
 }
+function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (star) {
+    try { return decodeURIComponent(star[1]); } catch { /* ignore */ }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1] : null;
+}
 
 function getApiError(
   data: any,
@@ -149,6 +166,13 @@ function getApiError(
     data.detail.trim()
   ) {
     return data.detail;
+  }
+
+    if (
+    typeof data?.detail?.message === "string" &&
+    data.detail.message.trim()
+  ) {
+    return data.detail.message;
   }
 
   if (Array.isArray(data?.detail)) {
@@ -275,26 +299,18 @@ export default function ChatWorkspacePage() {
   const [showAttachMenu, setShowAttachMenu] =
     useState(false);
 
-  const [selectedCitation, setSelectedCitation] =
-    useState<Citation | null>(null);
+  const [selectedCitation, setSelectedCitation] =useState<Citation | null>(null);
+  const [limitInfo, setLimitInfo] = useState<{message: string;used?: number;limit?: number;} | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
 
-  const [renamingId, setRenamingId] =
-    useState<number | null>(null);
-
-  const [renameValue, setRenameValue] =
-    useState("");
-
-  const [menuId, setMenuId] =
-    useState<number | null>(null);
-
-  const [error, setError] =
-    useState("");
-
-  const fileInputRef =
-    useRef<HTMLInputElement | null>(null);
-
-  const messagesEndRef =
-    useRef<HTMLDivElement | null>(null);
+  const [renamingId, setRenamingId] =useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [menuId, setMenuId] = useState<number | null>(null);
+  const [error, setError] =useState("");
+  const fileInputRef =useRef<HTMLInputElement | null>(null);
+  const messagesEndRef =useRef<HTMLDivElement | null>(null);
 
   function showToast(
     type: "success" | "error" | "info",
@@ -305,6 +321,85 @@ export default function ChatWorkspacePage() {
     window.setTimeout(() => {
       setToast(null);
     }, 4000);
+  }
+
+    async function downloadFile(
+    fileUrl: string,
+    filename: string,
+    preferServerName = false
+  ) {
+    try {
+      const token = localStorage.getItem("token");
+      const response = await fetch(buildFileUrl(fileUrl), {
+        method: "GET",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+
+      if (!response.ok) {
+        const data = await readResponse(response);
+        throw new Error(getApiError(data, "File download failed."));
+      }
+
+      const serverName = preferServerName
+        ? filenameFromDisposition(response.headers.get("Content-Disposition"))
+        : null;
+
+      const blob = await response.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = serverName || filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (downloadError) {
+      const message =
+        downloadError instanceof Error
+          ? downloadError.message
+          : "File download failed.";
+      setError(message);
+      showToast("error", message);
+    }
+  }
+
+  async function downloadReport(message: Message) {
+    if (!activeSession) return;
+
+    const reportUrl =
+      message.report_url ||
+      `/chat/sessions/${activeSession.id}/messages/${message.id}/report`;
+
+    // report_url-এর ?format= ও ?filename= থেকে নাম বানাই (CORS fallback)
+    const parsed = new URL(buildFileUrl(reportUrl));
+    const fmt = parsed.searchParams.get("format") || "pdf";
+    const custom = parsed.searchParams.get("filename");
+    const fallbackName = custom
+      ? `${custom}.${fmt}`
+      : `report-${activeSession.id}-${message.id}.${fmt}`;
+
+    await downloadFile(reportUrl, fallbackName, true);
+  }
+
+  function requiresHumanReview(message: Message): boolean {
+    return Boolean(
+      message.needs_human_review ||
+      message.human_review_required ||
+      message.needs_review ||
+      /human review|required human review|manual review|needs review/i.test(
+        message.content || ""
+      )
+    );
+  }
+
+  function hasReport(message: Message): boolean {
+    return Boolean(
+      message.report_requested ||
+      message.report_url ||
+      /pdf is ready|download pdf|report is ready/i.test(
+        message.content || ""
+      )
+    );
   }
 
   /* =========================================================
@@ -593,6 +688,7 @@ export default function ChatWorkspacePage() {
       setUploadStatus("");
       setInput("");
       setActiveSession(session);
+      shouldAutoScrollRef.current = true;
       setMenuId(null);
       setShowAttachMenu(false);
       setError("");
@@ -640,13 +736,13 @@ export default function ChatWorkspacePage() {
 
       setMessages(chatMessages);
 
-      const sourceCitations =
-        chatMessages.flatMap(
-          (message) =>
-            message.citations || []
-        );
+      // The right panel represents the latest assistant response only.
+      // Each message keeps its own citations in the message history.
+      const latestAssistantMessage = [...chatMessages]
+        .reverse()
+        .find((message) => message.role === "assistant");
 
-      setCitations(sourceCitations);
+      setCitations(latestAssistantMessage?.citations || []);
 
       await loadAttachments(session.id);
     } catch (err) {
@@ -696,8 +792,13 @@ export default function ChatWorkspacePage() {
         }
       );
 
-      const data =
-        await readResponse(response);
+      const data =await readResponse(response);
+            if (response.status === 402) {
+        setLimitInfo(
+          data?.detail || { message: "Your document limit has expired." }
+        );
+        return;
+      }
 
       if (!response.ok) {
         throw new Error(
@@ -721,6 +822,7 @@ export default function ChatWorkspacePage() {
       ]);
 
       setActiveSession(newSession);
+      shouldAutoScrollRef.current = true;
       setMessages([]);
       setCitations([]);
       setAttachments([]);
@@ -822,6 +924,14 @@ export default function ChatWorkspacePage() {
       );
 
       const data = await readResponse(response);
+            if (response.status === 402) {
+              setLimitInfo(data?.detail || { message: "Your document limit has expired." });
+              setMessages((previous) =>
+               previous.filter((message) => message.id !== temporaryMessage.id)
+              );
+              setPendingFiles(filesToSend);   // ফাইলগুলো হারাবে না
+              return;                          // finally ব্লক loading বন্ধ করে দেবে
+            }
 
       if (!response.ok) {
         throw new Error(
@@ -841,19 +951,37 @@ export default function ChatWorkspacePage() {
         attachments: responseAttachments,
       };
 
+      const assistantMessage: Message = {
+        ...data.assistant_message,
+        citations: Array.isArray(data.assistant_message?.citations)
+          ? data.assistant_message.citations
+          : Array.isArray(data.citations)
+          ? data.citations
+          : [],
+        report_url: data.report_url || data.assistant_message?.report_url || null,
+        report_requested: Boolean(
+          data.report_requested || data.assistant_message?.report_requested
+        ),
+        needs_human_review: Boolean(
+          data.needs_human_review ||
+          data.human_review_required ||
+          data.needs_review ||
+          data.assistant_message?.needs_human_review ||
+          data.assistant_message?.human_review_required ||
+          data.assistant_message?.needs_review
+        ),
+      };
+
       setMessages((previous) => [
         ...previous.filter(
           (message) => message.id !== temporaryMessage.id
         ),
         finalUserMessage,
-        data.assistant_message,
+        assistantMessage,
       ]);
 
-      setCitations(
-        Array.isArray(data.citations)
-          ? data.citations
-          : []
-      );
+      // Replace the sidebar sources with only the sources for this answer.
+      setCitations(assistantMessage.citations || []);
 
       if (Array.isArray(data.attachments)) {
         setAttachments(data.attachments);
@@ -1190,12 +1318,18 @@ export default function ChatWorkspacePage() {
      AUTO SCROLL
   ========================================================== */
 
+  // Keep the chat pinned to the latest message only while
+  // the user is already near the bottom. If they scroll up
+  // to read older messages, new messages won't pull them down.
+  const shouldAutoScrollRef = useRef(true);
+
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView(
-      {
+    if (shouldAutoScrollRef.current) {
+      messagesEndRef.current?.scrollIntoView({
         behavior: "smooth",
-      }
-    );
+        block: "end",
+      });
+    }
   }, [messages]);
 
   /* =========================================================
@@ -1209,6 +1343,71 @@ export default function ChatWorkspacePage() {
           a.step - b.step
       );
     }, [citations]);
+
+      const selectedKind = selectedCitation
+    ? getPreviewKind(selectedCitation)
+    : null;
+
+  useEffect(() => {
+    if (!selectedCitation) {
+      setPreviewUrl(null);
+      setPreviewError("");
+      return;
+    }
+
+    // Excel / CSV / Word are download-only.
+    if (getPreviewKind(selectedCitation) === "download") {
+      setPreviewUrl(null);
+      setPreviewError("");
+      setPreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    setPreviewLoading(true);
+    setPreviewError("");
+    setPreviewUrl(null);
+
+    (async () => {
+      try {
+        const token = localStorage.getItem("token");
+        const response = await fetch(
+          buildFileUrl(selectedCitation.file_url),
+          {
+            headers: token
+              ? { Authorization: `Bearer ${token}` }
+              : {},
+          }
+        );
+
+        if (!response.ok) {
+          const data = await readResponse(response);
+          throw new Error(getApiError(data, "Preview failed."));
+        }
+
+        const blob = await response.blob();
+        if (cancelled) return;
+
+        objectUrl = window.URL.createObjectURL(blob);
+        setPreviewUrl(objectUrl);
+      } catch (err) {
+        if (!cancelled) {
+          setPreviewError(
+            err instanceof Error ? err.message : "Preview failed."
+          );
+        }
+      } finally {
+        if (!cancelled) setPreviewLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) window.URL.revokeObjectURL(objectUrl);
+    };
+  }, [selectedCitation]);
 
   /* =========================================================
      RENDER
@@ -1303,7 +1502,7 @@ export default function ChatWorkspacePage() {
       )}
 
       {/* THREE COLUMN WORKSPACE */}
-      <div className="grid min-h-[calc(100vh-150px)] grid-cols-1 gap-5 xl:grid-cols-[300px_minmax(0,1fr)_350px]">
+      <div className="grid min-h-[calc(100vh-150px)] grid-cols-1 gap-5 xl:h-[calc(100vh-150px)] xl:min-h-0 xl:grid-cols-[300px_minmax(0,1fr)_350px]">
 
         {/* ===================================================
             LEFT — CHAT HISTORY
@@ -1507,7 +1706,7 @@ export default function ChatWorkspacePage() {
         {/* ===================================================
             CENTER — CHAT
         ==================================================== */}
-        <main className="flex min-h-[650px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <main className="flex min-h-[650px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:h-full xl:min-h-0">
 
           {/* HEADER */}
           <div className="border-b border-slate-200 px-5 py-4">
@@ -1522,15 +1721,23 @@ export default function ChatWorkspacePage() {
                     "Start a new investigation chat"}
                 </h2>
               </div>
-
-              <div className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-600">
-                Ollama Local
-              </div>
             </div>
           </div>
 
           {/* MESSAGES */}
-          <div className="flex-1 overflow-y-auto p-5">
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5"
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              const distanceFromBottom =
+                element.scrollHeight -
+                element.scrollTop -
+                element.clientHeight;
+
+              shouldAutoScrollRef.current =
+                distanceFromBottom <= 120;
+            }}
+          >
 
             {!activeSession && (
               <div className="flex h-full min-h-[450px] items-center justify-center">
@@ -1557,6 +1764,66 @@ export default function ChatWorkspacePage() {
                 </div>
               </div>
             )}
+                  {limitInfo && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={() => setLimitInfo(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-2xl">
+              ⚠
+            </div>
+
+            <h3 className="mt-4 text-xl font-bold text-slate-900">
+              Your limit has expired
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {limitInfo.message}
+            </p>
+
+            {typeof limitInfo.used === "number" &&
+              typeof limitInfo.limit === "number" && (
+                <div className="mt-4">
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-amber-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          (limitInfo.used / limitInfo.limit) * 100
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs font-semibold text-slate-500">
+                    {limitInfo.used} / {limitInfo.limit} documents used
+                  </p>
+                </div>
+              )}
+
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = "/pricing";
+              }}
+              className="mt-6 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-700">
+              Upgrade your system
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLimitInfo(null)}
+              className="mt-2 w-full rounded-xl px-4 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50"
+            >
+              Maybe later
+            </button>
+          </div>
+        </div>
+      )}
 
             {activeSession &&
               messages.length === 0 && (
@@ -1776,6 +2043,22 @@ export default function ChatWorkspacePage() {
                       <p className="whitespace-pre-wrap">
                         {message.content}
                       </p>
+
+                      {message.role === "assistant" && requiresHumanReview(message) && (
+                        <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                          ⚠ Human review required — please verify this evidence manually before making a decision.
+                        </div>
+                      )}
+
+                      {message.role === "assistant" && hasReport(message) && (
+                        <button
+                          type="button"
+                          onClick={() => downloadReport(message)}
+                          className="mt-3 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700"
+                        >
+                          ↓ Download PDF Report
+                        </button>
+                      )}
 
                       {message.citations &&
                         message.citations
@@ -2021,7 +2304,7 @@ export default function ChatWorkspacePage() {
                   </p>
 
                   <p className="mt-1 text-xs leading-5 text-slate-400">
-                    Sources will appear here when the RAG citation layer returns them.
+                    Sources used for your latest answer will appear here.
                   </p>
                 </div>
               )}
@@ -2171,91 +2454,81 @@ export default function ChatWorkspacePage() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setSelectedCitation(
-                    null
-                  )
-                }
-                className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200"
-              >
-                ×
-              </button>
-            </div>
+              <div className="ml-3 flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  
+                  onClick={() =>
+                     downloadFile(
+                        toDownloadUrl(selectedCitation.file_url),
+                     selectedCitation.filename
+                     )}
+                  className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  ↓ Download File
+                </button>
 
-            {/* PREVIEW BODY */}
-            <div className="flex min-h-0 flex-1">
-              <div className="flex-1 overflow-auto bg-slate-100 p-6">
-                {isImageFile(
-                  selectedCitation.file_type
-                ) ? (
-                  <div className="flex min-h-full items-center justify-center">
-                    <img
-                      src={buildFileUrl(
-                        selectedCitation.file_url
-                      )}
-                      alt={
-                        selectedCitation.filename
-                      }
-                      className="max-h-full max-w-full rounded-lg object-contain shadow-lg"
-                    />
-                  </div>
-                ) : (
-                  <iframe
-                    src={buildFileUrl(
-                      selectedCitation.file_url
-                    )}
-                    title={
-                      selectedCitation.filename
-                    }
-                    className="h-full min-h-[700px] w-full rounded-xl border border-slate-200 bg-white"
-                  />
-                )}
-              </div>
-
-              {/* PREVIEW INFORMATION */}
-              <div className="hidden w-72 shrink-0 border-l border-slate-200 bg-white p-5 lg:block">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
-                  Source Information
-                </p>
-
-                <div className="mt-5 space-y-4">
-                  <PreviewInfo
-                    label="Step"
-                    value={`Source ${selectedCitation.step}`}
-                  />
-
-                  <PreviewInfo
-                    label="File"
-                    value={
-                      selectedCitation.filename
-                    }
-                  />
-
-                  <PreviewInfo
-                    label="Type"
-                    value={
-                      selectedCitation.file_type
-                    }
-                  />
-
-                  {selectedCitation.page && (
-                    <PreviewInfo
-                      label="Page"
-                      value={`Page ${selectedCitation.page}`}
-                    />
-                  )}
-
-                  <PreviewInfo
-                    label="Source"
-                    value={
-                      selectedCitation.source_label
-                    }
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedCitation(null)
+                  }
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-lg text-slate-500 hover:bg-slate-200"
+                >
+                  ×
+                </button>
               </div>
             </div>
+
+            <div className="flex-1 overflow-auto bg-slate-100 p-6">
+  {selectedKind === "download" ? (
+    <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center text-center">
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-3xl shadow">
+        📊
+      </div>
+
+      <h3 className="mt-4 text-lg font-bold text-slate-800">
+        This file cannot be previewed
+      </h3>
+
+      <p className="mt-2 text-sm leading-6 text-slate-500">
+        Excel, CSV and Word files are download-only. Use the
+        Download File button to open it on your computer.
+      </p>
+
+      {selectedCitation.snippet && (
+        <pre className="mt-5 max-h-64 w-full overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-4 text-left text-xs text-slate-600">
+          {selectedCitation.snippet}
+        </pre>
+      )}
+    </div>
+  ) : previewLoading ? (
+    <div className="flex min-h-full items-center justify-center gap-3 text-sm font-semibold text-slate-500">
+      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600" />
+      Loading preview...
+    </div>
+  ) : previewError ? (
+    <div className="flex min-h-full items-center justify-center">
+      <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-600">
+        {previewError}
+      </div>
+    </div>
+  ) : previewUrl && selectedKind === "image" ? (
+    <div className="flex min-h-full items-center justify-center">
+      <img
+        src={previewUrl}
+        alt={selectedCitation.filename}
+        className="max-h-full max-w-full rounded-lg object-contain shadow-lg"
+      />
+    </div>
+  ) : previewUrl && selectedKind === "pdf" ? (
+    <iframe
+      src={previewUrl}
+      title={selectedCitation.filename}
+      className="h-full min-h-[700px] w-full rounded-xl border border-slate-200 bg-white"
+    />
+  ) : null}
+</div>
           </div>
         </div>
       )}
@@ -2287,24 +2560,29 @@ function PreviewInfo({
   );
 }
 
-/* =========================================================
-   IMAGE CHECK
-========================================================= */
+const IMAGE_EXTENSIONS = [
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif",
+];
 
-function isImageFile(
-  fileType: string
-) {
-  return [
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-  ].includes(
-    fileType
-      .toLowerCase()
-      .replace(".", "")
-  );
+function getPreviewKind(
+  citation: Citation
+): "image" | "pdf" | "download" {
+  const ext = (
+    citation.file_type ||
+    citation.filename.split(".").pop() ||
+    ""
+  )
+    .toLowerCase()
+    .replace(".", "");
+
+  if (IMAGE_EXTENSIONS.includes(ext)) return "image";
+  if (ext === "pdf") return "pdf";
+  return "download"; // xlsx, xls, csv, docx, txt, tiff ...
+}
+
+// file_url points to /preview; downloads must use /download
+function toDownloadUrl(fileUrl: string): string {
+  return fileUrl.replace("/preview", "/download");
 }
 
 /* =========================================================

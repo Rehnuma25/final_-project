@@ -14,13 +14,17 @@ const API_BASE =
 
 type FileItem = {
   id: number;
-  attachment_id: number;
   document_id: number;
-  chat_id: number;
+  attachment_id?: number | null;
+  chat_id?: number | null;
   filename: string;
   content_type: string | null;
   created_at: string | null;
   size?: number | null;
+  file_type?: string | null;
+  extraction_status?: string | null;
+  status?: string | null;
+  investigation_id?: number | null;
 };
 
 type ChatSession = {
@@ -84,6 +88,16 @@ function getUserId(): number | null {
   }
 
   return null;
+}
+
+function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem("token");
+}
+
+function getAuthHeaders(): HeadersInit {
+  const token = getAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function readResponse(
@@ -484,211 +498,82 @@ export default function KnowledgeBasePage() {
   const [previewError, setPreviewError] =
     useState("");
 
-  /*
-   * =========================================================
-   * LOAD ALL UPLOADED FILES
-   * =========================================================
-   */
+  /* LOAD ALL UPLOADED FILES*/
 
   async function loadFiles() {
-    const userId =
-      getUserId();
-
-    if (!userId) {
-      setLoading(false);
-
-      setError(
-        "User session not found. Please log in again."
-      );
-
-      return;
-    }
-
     setLoading(true);
     setError("");
 
+    const token = getAuthToken();
+    if (!token) {
+      setFiles([]);
+      setLoading(false);
+      setError("Authentication token not found. Please log in again.");
+      return;
+    }
+
     try {
-      const sessionsResponse =
-        await fetch(
-          `${API_BASE}/chat/sessions?user_id=${userId}`,
-          {
-            method: "GET",
-          }
-        );
+      const response = await fetch(`${API_BASE}/api/documents`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          ...getAuthHeaders(),
+        },
+        cache: "no-store",
+      });
 
-      const sessionsData =
-        await readResponse(
-          sessionsResponse
-        );
-
-      if (
-        !sessionsResponse.ok
-      ) {
+      const data = await readResponse(response);
+      if (!response.ok) {
         throw new Error(
-          getApiError(
-            sessionsData,
-            "Failed to load chat sessions."
-          )
+          getApiError(data, `Could not load documents (HTTP ${response.status}).`)
         );
       }
 
-      const sessions: ChatSession[] =
-        Array.isArray(
-          sessionsData
-        )
-          ? sessionsData
-          : sessionsData?.sessions ||
-            [];
+      // Backend response shape: { role, user_id, document_count, documents: [] }
+      const rows = Array.isArray(data?.documents)
+        ? data.documents
+        : Array.isArray(data)
+          ? data
+          : [];
 
-      const allFiles: FileItem[] =
-        [];
+      const mapped: FileItem[] = rows
+        .filter((item: any) => item && Number(item.document_id ?? item.id) > 0)
+        .map((item: any) => {
+          const documentId = Number(item.document_id ?? item.id);
+          return {
+            id: documentId,
+            document_id: documentId,
+            // The document-list endpoint does not return chat attachment IDs.
+            // Keep these optional for compatibility with chat-upload records.
+            attachment_id: item.attachment_id ? Number(item.attachment_id) : null,
+            chat_id: item.chat_id ? Number(item.chat_id) : null,
+            filename: String(item.filename ?? item.name ?? `Document ${documentId}`),
+            content_type: item.mime_type ?? item.content_type ?? null,
+            created_at: item.created_at ?? item.uploaded_at ?? null,
+            size: Number(item.file_size ?? item.size ?? 0) || null,
+            file_type: item.file_type ?? null,
+            extraction_status: item.extraction_status ?? null,
+            status: item.status ?? null,
+            investigation_id: item.investigation_id ? Number(item.investigation_id) : null,
+          };
+        });
 
-      /*
-       * Every chat can contain
-       * ChatAttachment records.
-       */
-      for (
-        const session of sessions
-      ) {
-        try {
-          const response =
-            await fetch(
-              `${API_BASE}/chat/sessions/${session.id}/attachments`,
-              {
-                method: "GET",
-              }
-            );
+      // A document is listed once, keyed by its database document ID.
+      const unique = new Map<number, FileItem>();
+      for (const file of mapped) unique.set(file.document_id, file);
 
-          const data =
-            await readResponse(
-              response
-            );
-
-          if (!response.ok) {
-            continue;
-          }
-
-          const attachments =
-            Array.isArray(data)
-              ? data
-              : data?.attachments ||
-                [];
-
-          for (
-            const attachment of attachments
-          ) {
-            if (
-              !attachment?.document_id ||
-              !attachment?.filename
-            ) {
-              continue;
-            }
-
-            allFiles.push({
-              id: Number(
-                attachment.id ??
-                  attachment.attachment_id
-              ),
-
-              attachment_id:
-                Number(
-                  attachment.attachment_id ??
-                    attachment.id
-                ),
-
-              document_id:
-                Number(
-                  attachment.document_id
-                ),
-
-              chat_id:
-                Number(
-                  session.id
-                ),
-
-              filename:
-                attachment.filename,
-
-              content_type:
-                attachment.content_type ??
-                null,
-
-              created_at:
-                attachment.created_at ??
-                null,
-
-              size:
-                attachment.size ??
-                null,
-            });
-          }
-        } catch {
-          /*
-           * If one chat fails,
-           * continue loading other chats.
-           */
-        }
-      }
-
-      /*
-       * Remove duplicates.
-       */
-      const unique =
-        new Map<
-          string,
-          FileItem
-        >();
-
-      for (
-        const file of allFiles
-      ) {
-        const key =
-          `${file.chat_id}-${file.document_id}`;
-
-        if (
-          !unique.has(key)
-        ) {
-          unique.set(
-            key,
-            file
-          );
-        }
-      }
-
-      const result =
-        Array.from(
-          unique.values()
-        );
-
-      /*
-       * Newest first.
-       */
-      result.sort(
-        (a, b) => {
-          const dateA =
-            a.created_at
-              ? new Date(
-                  a.created_at
-                ).getTime()
-              : 0;
-
-          const dateB =
-            b.created_at
-              ? new Date(
-                  b.created_at
-                ).getTime()
-              : 0;
-
-          return dateB - dateA;
-        }
-      );
+      const result = Array.from(unique.values()).sort((a, b) => {
+        const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return dateB - dateA || b.document_id - a.document_id;
+      });
 
       setFiles(result);
+      setSelectedIds([]);
     } catch (err) {
+      setFiles([]);
       setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to load uploaded files."
+        err instanceof Error ? err.message : "Failed to load uploaded documents."
       );
     } finally {
       setLoading(false);
@@ -699,11 +584,7 @@ export default function KnowledgeBasePage() {
     loadFiles();
   }, []);
 
-  /*
-   * =========================================================
-   * FILTER
-   * =========================================================
-   */
+  /*FILTER*/
 
   const filteredFiles =
     useMemo(() => {
@@ -733,11 +614,7 @@ export default function KnowledgeBasePage() {
       search,
     ]);
 
-  /*
-   * =========================================================
-   * SELECT FILE
-   * =========================================================
-   */
+  /* SELECT FILE*/
 
   function toggleSelect(
     id: number
@@ -779,27 +656,13 @@ export default function KnowledgeBasePage() {
     );
   }
 
-  /*
-   * =========================================================
-   * FILE URL
-   * =========================================================
-   */
+  /*FILE URL */
 
-  function getFileUrl(
-    file: FileItem
-  ): string {
-    return (
-      `${API_BASE}/chat/documents/` +
-      `${file.document_id}/preview` +
-      `?chat_id=${file.chat_id}`
-    );
+  function getFileUrl(file: FileItem): string {
+    return `${API_BASE}/api/documents/${file.document_id}/file`;
   }
 
-  /*
-   * =========================================================
-   * VIEW / PREVIEW
-   * =========================================================
-   */
+  /*VIEW / PREVIEW*/
 
   function closePreview() {
     if (previewUrl) {
@@ -823,7 +686,7 @@ export default function KnowledgeBasePage() {
     setPreviewLoading(true);
 
     try {
-      const response = await fetch(getFileUrl(file));
+      const response = await fetch(getFileUrl(file), { headers: getAuthHeaders() });
 
       if (!response.ok) {
         const data = await readResponse(response);
@@ -849,11 +712,7 @@ export default function KnowledgeBasePage() {
     }
   }
 
-  /*
-   * =========================================================
-   * DOWNLOAD
-   * =========================================================
-   */
+  /** DOWNLOAD  */
 
   async function downloadFile(
     file: FileItem
@@ -864,7 +723,8 @@ export default function KnowledgeBasePage() {
     try {
       const response =
         await fetch(
-          getFileUrl(file)
+          getFileUrl(file),
+          { headers: getAuthHeaders() }
         );
 
       if (!response.ok) {
@@ -924,84 +784,72 @@ export default function KnowledgeBasePage() {
     }
   }
 
-  /*
-   * =========================================================
-   * DELETE
-   * =========================================================
-   */
+ 
+/* DELETE KNOWLEDGE BASE DOCUMENT */
 
-  async function deleteFile(
-    file: FileItem
-  ) {
-    const confirmed =
-      window.confirm(
-        `Delete "${file.filename}"?`
-      );
+async function deleteFile(file: FileItem) {
 
-    if (!confirmed) {
-      return;
-    }
+  const confirmed = window.confirm(
+    `Are you sure you want to delete "${file.filename}"?`
+  );
 
-    setError("");
-    setSuccess("");
+  if (!confirmed) return;
 
-    try {
-      const response =
-        await fetch(
-          `${API_BASE}/chat/attachments/${file.attachment_id}`,
-          {
-            method: "DELETE",
-          }
-        );
+  setError("");
+  setSuccess("");
 
-      const data =
-        await readResponse(
-          response
-        );
-
-      if (!response.ok) {
-        throw new Error(
-          getApiError(
-            data,
-            "Failed to delete file."
-          )
-        );
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/documents/${file.document_id}`,
+      {
+        method: "DELETE",
+        headers: {
+          ...getAuthHeaders(),
+          Accept: "application/json",
+        },
       }
+    );
 
-      setFiles(
-        (previous) =>
-          previous.filter(
-            (item) =>
-              item.id !==
-              file.id
-          )
-      );
+    const data = await readResponse(response);
 
-      setSelectedIds(
-        (previous) =>
-          previous.filter(
-            (id) =>
-              id !== file.id
-          )
-      );
-
-      setSuccess(
-        `${file.filename} deleted successfully.`
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to delete file."
+    if (!response.ok) {
+      throw new Error(
+        getApiError(data, "Failed to delete document.")
       );
     }
-  }
 
-  /*
-   * =========================================================
-   * FILE PICKER
-   * =========================================================
-   */
+    // Remove document from Knowledge Base UI
+    setFiles((previous) =>
+      previous.filter(
+        (item) => item.document_id !== file.document_id
+      )
+    );
+
+    // Remove from selected documents
+    setSelectedIds((previous) =>
+      previous.filter((id) => id !== file.id)
+    );
+
+    // Close preview if the deleted file is open
+    if (previewFile?.document_id === file.document_id) {
+      closePreview();
+    }
+
+    setSuccess(
+      `${file.filename} deleted successfully.`
+    );
+
+  } catch (err) {
+    setError(
+      err instanceof Error
+        ? err.message
+        : "Failed to delete document."
+    );
+  }
+}
+
+
+  /* FILE PICKER*/
 
   function openFilePicker() {
     setShowUploadMenu(false);
@@ -1015,11 +863,7 @@ export default function KnowledgeBasePage() {
     imageInputRef.current?.click();
   }
 
-  /*
-   * =========================================================
-   * UPLOAD
-   * =========================================================
-   */
+  /* UPLOAD */
 
   async function uploadFiles(
     selectedFiles: File[]
@@ -1051,7 +895,8 @@ export default function KnowledgeBasePage() {
        */
       const sessionsResponse =
         await fetch(
-          `${API_BASE}/chat/sessions?user_id=${userId}`
+          `${API_BASE}/chat/sessions?user_id=${userId}`,
+          { headers: getAuthHeaders() }
         );
 
       const sessionsData =
@@ -1097,8 +942,8 @@ export default function KnowledgeBasePage() {
               method: "POST",
 
               headers: {
-                "Content-Type":
-                  "application/json",
+                "Content-Type": "application/json",
+                ...getAuthHeaders(),
               },
 
               body: JSON.stringify({
@@ -1163,6 +1008,7 @@ export default function KnowledgeBasePage() {
             `${API_BASE}/chat/sessions/${sessionId}/attachments`,
             {
               method: "POST",
+              headers: getAuthHeaders(),
               body: formData,
             }
           );
@@ -1208,10 +1054,9 @@ export default function KnowledgeBasePage() {
   async function handleFileChange(
     event: ChangeEvent<HTMLInputElement>
   ) {
-    const selectedFiles =
+    const selectedFiles: File[] =
       Array.from(
-        event.target.files ||
-          []
+        event.target.files ?? []
       );
 
     /*
@@ -1225,11 +1070,7 @@ export default function KnowledgeBasePage() {
     );
   }
 
-  /*
-   * =========================================================
-   * COUNTS
-   * =========================================================
-   */
+  /** COUNTS  */
 
   const pdfCount =
     files.filter(
@@ -1257,9 +1098,8 @@ export default function KnowledgeBasePage() {
 
   return (
     <>
-        {/* ================================================= */}
-        {/* MAIN KNOWLEDGE BASE                               */}
-        {/* ================================================= */}
+      
+        {/* MAIN KNOWLEDGE BASE  */}
 
         <main className="min-w-0 flex-1 p-5 lg:p-8">
 
@@ -1412,9 +1252,9 @@ export default function KnowledgeBasePage() {
               </div>
             )}
 
-            {/* ================================================= */}
-            {/* STAT CARDS                                         */}
-            {/* ================================================= */}
+            
+            {/* STAT CARDS   */}
+          
 
             <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
@@ -1502,9 +1342,8 @@ export default function KnowledgeBasePage() {
 
             </div>
 
-            {/* ================================================= */}
-            {/* FILE TABLE                                        */}
-            {/* ================================================= */}
+            
+            {/* FILE TABLE */}
 
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
 
@@ -1575,29 +1414,17 @@ export default function KnowledgeBasePage() {
                             toggleSelectAll
                           }
                           className="h-4 w-4 accent-blue-600"
-                        />
+                        /> </th>
 
-                      </th>
+                      <th className="px-3 py-4"> Name </th>
 
-                      <th className="px-3 py-4">
-                        Name
-                      </th>
+                      <th className="px-3 py-4"> Type</th>
 
-                      <th className="px-3 py-4">
-                        Type
-                      </th>
+                      <th className="px-3 py-4">Size </th>
 
-                      <th className="px-3 py-4">
-                        Size
-                      </th>
+                      <th className="px-3 py-4">Uploaded On</th>
 
-                      <th className="px-3 py-4">
-                        Uploaded On
-                      </th>
-
-                      <th className="px-5 py-4 text-right">
-                        Actions
-                      </th>
+                      <th className="px-5 py-4 text-right">Actions </th>
 
                     </tr>
 
@@ -1612,24 +1439,16 @@ export default function KnowledgeBasePage() {
 
                       <tr>
 
-                        <td
-                          colSpan={6}
-                          className="px-5 py-20 text-center"
-                        >
+                        <td colSpan={6}className="px-5 py-20 text-center">
 
                           <div className="mx-auto max-w-sm">
 
                             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">
-                              📁
-                            </div>
+                              📁 </div>
 
-                            <h4 className="font-semibold">
-                              No files found
-                            </h4>
+                            <h4 className="font-semibold">No files found</h4>
 
-                            <p className="mt-1 text-sm text-slate-500">
-                              Upload your evidence files to see them here.
-                            </p>
+                            <p className="mt-1 text-sm text-slate-500">Upload evidence files to see them here</p>
 
                           </div>
 
@@ -1678,7 +1497,7 @@ export default function KnowledgeBasePage() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    openFile(
+                                    viewFile(
                                       file
                                     )
                                   }
@@ -1748,19 +1567,6 @@ export default function KnowledgeBasePage() {
                               <td className="px-5 py-4">
 
                                 <div className="flex items-center justify-end gap-1">
-
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      viewFile(
-                                        file
-                                      )
-                                    }
-                                    title="Open file"
-                                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-blue-100 hover:text-blue-700"
-                                  >
-                                    👁
-                                  </button>
 
                                   <button
                                     type="button"

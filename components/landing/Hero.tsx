@@ -25,10 +25,10 @@ export default function Hero() {
 
             <h1 className="mt-8 text-5xl lg:text-7xl font-black leading-[0.9] text-slate-900">
 
-              Corporate Documents Intelligence Platform
+             Financial Documents Analysis System
 
               <span className="block text-blue-600 leading-[0.9]">
-                 Intelligent Knowledge
+               Documents Analysis
               </span>
 
             </h1>

@@ -1,14 +1,21 @@
+
 "use client";
 
 import { ThemeProvider } from "next-themes";
+import type { ReactNode } from "react";
 
 export function Providers({
   children,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <ThemeProvider attribute="class" >
+    <ThemeProvider
+      attribute="class"
+      enableSystem={false}
+      defaultTheme="light"
+      disableTransitionOnChange
+    >
       {children}
     </ThemeProvider>
   );

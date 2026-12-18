@@ -20,7 +20,7 @@ const features = [
     desc: "Ask questions from PDFs, DOCX, TXT and receive accurate answers with citations.",
     icon: FileSearch,
     color: "from-blue-500 to-cyan-500",
-    link: "/feature/document-chat",
+    link: "/feature/ai-document-chat",
   },
   {
     title: "Knowledge Workspace",
@@ -44,7 +44,7 @@ const features = [
     link: "/feature/vector-database" ,
   },
   {
-    title: "Voice_Image_part",
+    title: "Image_part",
     desc: "Speak naturally and receive AI-generated answers instantly. Also, Upload images and extract insights using Vision AI. ",
     icon: Image,
     icon1: Mic ,
@@ -94,7 +94,7 @@ export default function Features() {
           </h2>
 
             <p className="mt-5 text-lg text-slate-100 max-w-3xl mx-auto">
-            Our Intelligence platform combines document intelligence,
+            Our  platform combines document intelligence,
             corporately security, advanced search, voice interaction,
             analytics and workflow automation into one unified system.
           </p>

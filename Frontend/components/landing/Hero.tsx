@@ -1,386 +1,137 @@
+
 "use client";
 
-import Link from "next/link";
-import {
-  ShieldCheck,
-  FileText,
-  Database,
-  Sparkles,
-} from "lucide-react";
-import { MessageSquareText } from "lucide-react";
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import { ArrowRight, Play } from "lucide-react";
+
 export default function Hero() {
+  // Replace these paths with your 4 image locations
+  const heroImages = [
+     "/images/images_4.jpg",
+    "/images/images_3.jpg",
+    "/images/images.jpg",
+  ];
+
+  const [activeImage, setActiveImage] = useState(0);
+
+  // Automatically change image every 4 seconds
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setActiveImage((previous) => (previous + 1) % heroImages.length);
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [heroImages.length]);
+
   return (
-    <section
-      id="home"
-      className="bg-gradient-to-br from-slate-50 via-white-50 to-blue-50"
-    >
-      <div className="max-w-7xl mx-auto px-6 lg:px-8 py-24 lg:py-32">
+    <section className="relative min-h-[650px] overflow-hidden bg-gradient-to-br from-[#eff8ff] via-[#e3f2ff] to-[#d5eaff]">
 
-        <div className="grid lg:grid-cols-2 gap-16 items-center">
+      {/* Background Decorations */}
+      <div className="pointer-events-none absolute -right-40 top-10 h-[450px] w-[450px] rounded-full bg-blue-300/20 blur-[100px]" />
 
-          {/* ================= Left Side ================= */}
+      <div className="pointer-events-none absolute -left-40 bottom-0 h-[350px] w-[350px] rounded-full bg-sky-300/20 blur-[100px]" />
 
-          <div>
-            {/* Heading */}
+      {/* Main Hero Content */}
+      <div className="relative mx-auto grid min-h-[650px] max-w-[1450px] grid-cols-1 items-center gap-10 px-6 py-16 md:px-10 lg:grid-cols-2 lg:gap-12 lg:px-14 lg:py-20">
 
-            <h1 className="mt-8 text-5xl lg:text-7xl font-black leading-[0.9] text-slate-900">
+        {/* LEFT SIDE - CONTENT */}
+        <div className="relative z-10 order-1 max-w-[650px]">
 
-              Corporate Documents Intelligence Platform
+          {/* Heading */}
+          <h1 className="text-4xl font-extrabold leading-[1.15] tracking-tight text-[#10234f] sm:text-5xl lg:text-[58px]">
 
-              <span className="block text-blue-600 leading-[0.9]">
-                 Intelligent Knowledge
-              </span>
+            Multiple Documents Analysis System  
 
-            </h1>
+            <span className="mt-2 block bg-gradient-to-r from-[#0866df] to-[#2999ee] bg-clip-text text-transparent">
+             With NLP And Gen AI
+            </span>
 
-            {/* Description */}
+          </h1>
 
-            <p className="mt-8 text-xl leading-9 text-slate-600 max-w-2xl">
+          {/* Description */}
+          <p className="mt-7 max-w-[600px] text-base leading-8 text-[#344767] sm:text-lg">
 
-              Document Intelligence System helps 
-              securely organize documents, retrieve knowledge
-              instantly, automate workflows, and empower
-              employees with decision support.
+            Upload Excel, PDF, images, DOC files, CSV files, and scanned
+            documents. summarizes  financial answers,
 
-            </p>
+          </p>
 
-            {/* Buttons */}
+          {/* Buttons */}
+          <div className="mt-9 flex flex-wrap items-center gap-4">
 
-            <div className="mt-10 flex flex-wrap gap-5">
+            {/* Get Started */}
+            <a
+              href="/login"
+              className="group inline-flex items-center gap-3 rounded-xl bg-gradient-to-r from-[#075de5] to-[#2689f0] px-8 py-4 text-base font-bold text-white shadow-lg shadow-blue-500/25 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-500/30"
+            >
+              Get Started
 
-              <Link
-                href="/login"
-                className="rounded-xl bg-blue-600 px-8 py-4 font-semibold text-white hover:bg-blue-700 transition"
-              >
-                Get Started
-              </Link>
+              <ArrowRight
+                size={20}
+                className="transition-transform duration-300 group-hover:translate-x-1"
+              />
+            </a>
 
-              <a
-                href="#features"
-                className="rounded-xl border border-slate-300 bg-white px-8 py-4 font-semibold text-slate-700 hover:border-blue-600 hover:text-blue-600 transition"
-              >
-                Explore the Platform
-              </a>
+           
+           
 
-            </div>
-
-            {/* Feature Points */}
-
-            <div className="mt-14 grid md:grid-cols-3 gap-16">
-
-              <div className="flex items-start gap-5">
-
-                <FileText size={32} className="text-blue-600 flex-shrink-0" />
-
-                <div>
-
-                  <h3 className="text-xl font-bold text-slate-900">
-                    Smart Document Intelligence
-                  </h3>
-
-                  <p className="mt-2 text-lg  text-slate-600">
-                    Document understanding and search.
-                  </p>
-
-                
-                </div>
-
-               <div className="flex items-start gap-5">
-                  <Database size={32} className="text-pink-600 flex-shrink-0" />
-                <div>
-
-                  <h3 className="text-xl font-bold text-slate-900">
-                     Knowledge Base
-                  </h3>
-
-                  <p className="mt-2 text-lg  text-slate-600">
-                    storage with  retrieval.
-                  </p>
-
-                </div>
-
-              </div>
-
-                   <div className="flex items-start gap-4">
-
-                       <MessageSquareText size={30} className="mt-1 text-blue-600 flex-shrink-0"/>
-
-                           <div className="min-w-0">
-
-                                 <h3 className="text-xl font-bold text-slate-900 whitespace-nowrap">
-                                                 Assistant</h3>
-                                      <p className="mt-2 text-base leading-7 text-slate-600">
-                                              Get instant answers from corporatee knowledge.</p>
-
-                                            </div>
-
-                                              </div> 
-
-                                            </div>
           </div>
-          </div> 
 
-          {/* ================= Right Side ================= */}
-
-          <div className="relative">
-
-            <div className="rounded-3xl border border-blue-500 bg-gradient-to-br from-blue-400 to-blue-300 shadow-2xl p-8 backdrop-blur">
-
-              {/* Header */}
-
-              <div className="flex items-center justify-between border-b border-slate-200 pb-5">
-
-                <div>
-
-                  <h3 className="text-2xl font-bold text-slate-900">
-                    System Dashboard
-                  </h3>
-
-                  <p className="text-black-500 mt-1">
-                    Real-time Intelligence Platform Overview
-                  </p>
-
-                </div>
-
-                <span className="rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
-                  ● Live
-                </span>
-
-              </div>
-
-              {/* Statistics */}
-
-              <div className="grid grid-cols-2 gap-5 mt-8">
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-
-                  <p className="text-sm text-slate-500">
-                    Security Score
-                  </p>
-
-                  <h2 className="mt-3 text-4xl font-bold text-emerald-600">
-                    99.8%
-                  </h2>
-
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-
-                  <p className="text-sm text-slate-500">
-                    Documents
-                  </p>
-
-                  <h2 className="mt-3 text-4xl font-bold text-blue-600">
-                    12.5K
-                  </h2>
-
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-
-                  <p className="text-sm text-slate-500">
-                    Intelligence Requests
-                  </p>
-
-                  <h2 className="mt-3 text-4xl font-bold text-purple-600">
-                    1.8M
-                  </h2>
-
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-
-                  <p className="text-sm text-slate-500">
-                    Compliance
-                  </p>
-
-                  <h2 className="mt-3 text-3xl font-bold text-orange-500">
-                    ISO 
-                  </h2>
-
-                </div>
-
-              </div>
-
-              {/*corporate Status */}
-
-              <div className="mt-8 rounded-2xl border border-blue-100 bg-blue-50 p-6">
-
-                <h4 className="text-lg font-semibold text-slate-900">
-                  Platform Status
-                </h4>
-
-                <div className="mt-5 space-y-4">
-
-                  <div className="flex items-center justify-between">
-
-                    <span className="text-slate-600">
-                      Chatbot Services
-                    </span>
-
-                    <span className="font-semibold text-emerald-600">
-                      Operational
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between">
-
-                    <span className="text-slate-600">
-                      Knowledge Base
-                    </span>
-
-                    <span className="font-semibold text-emerald-600">
-                      Healthy
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between">
-
-                    <span className="text-slate-600">
-                      Security Monitor
-                    </span>
-
-                    <span className="font-semibold text-emerald-600">
-                      Protected
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between">
-
-                    <span className="text-slate-600">
-                      Response Time
-                    </span>
-
-                    <span className="font-semibold text-blue-600">
-                      0.24 sec
-                    </span>
-
-                  </div>
-
-                </div>
-
-              </div>
-                            {/* ================= Technology Stack ================= */}
-
-              <div className="mt-8">
-
-                <h4 className="text-lg font-bold text-slate-900">
-                  Corporate Technological Stack
-                </h4>
-
-                <div className="mt-5 grid grid-cols-2 gap-4">
-
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <h5 className="font-semibold text-slate-900">
-                      Next.js 15
-                    </h5>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Modern React Framework
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <h5 className="font-semibold text-slate-900">
-                      FastAPI
-                    </h5>
-                    <p className="mt-1 text-sm text-slate-500">
-                      High Performance Backend
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <h5 className="font-semibold text-slate-900">
-                      ChromaDB
-                    </h5>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Corporate Vector Database
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <h5 className="font-semibold text-slate-900">
-                      OpenAI LLM
-                    </h5>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Intelligent  Assistant
-                    </p>
-                  </div>
-
-                </div>
-
-              </div>
-
-              {/* ================= corporate Highlights ================= */}
-
-              <div className="mt-8 rounded-2xl bg-slate-900 p-6">
-
-                <h4 className="text-xl font-bold text-white">
-                  Why Organizations Choose DIS
-                </h4>
-
-                <div className="mt-6 space-y-4">
-
-                  <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-
-                    <span className="text-slate-300">
-                      Intelligence Accuracy
-                    </span>
-
-                    <span className="font-bold text-emerald-400">
-                      98.7%
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-
-                    <span className="text-slate-300">
-                      System Security
-                    </span>
-
-                    <span className="font-bold text-cyan-400">
-                      AES-256
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-
-                    <span className="text-slate-300">
-                      Average Response
-                    </span>
-
-                    <span className="font-bold text-yellow-300">
-                      240 ms
-                    </span>
-
-                  </div>
-
-                  <div className="flex items-center justify-between">
-
-                    <span className="text-slate-300">
-                      Platform Availability
-                    </span>
-
-                    <span className="font-bold text-emerald-400">
-                      99.99%
-                    </span>
-
-                  </div>
-
-                </div>
-
-              </div>
+        </div>
+
+        {/* RIGHT SIDE - AUTO IMAGE SLIDER */}
+        <div className="relative order-2 flex w-full items-center justify-center">
+
+          <div className="relative w-full overflow-hidden">
+
+            {/* Automatic Image Change */}
+            <div
+              key={activeImage}
+              className="relative h-[380px] w-full animate-hero-fade sm:h-[380px] md:h-[450px] lg:h-[490px]"
+            >
+
+              <Image
+                src={heroImages[activeImage]}
+                alt={`Financial document analysis preview ${activeImage + 1}`}
+                fill
+                priority={activeImage === 0}
+                sizes="(max-width: 868px) 100vw, 50vw"
+                className="object-contain"
+              />
 
             </div>
 
           </div>
-                        
-</div>
-</div>
-</section>
+
+        </div>
+
+      </div>
+
+      {/* Image Fade Animation */}
+      <style jsx>{`
+        @keyframes heroFade {
+          from {
+            opacity: 0;
+            transform: scale(0.985);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1);
+          }
+        }
+
+        .animate-hero-fade {
+          animation: heroFade 0.9s ease-in-out;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .animate-hero-fade {
+            animation: none;
+          }
+        }
+      `}</style>
+
+    </section>
   );
 }
