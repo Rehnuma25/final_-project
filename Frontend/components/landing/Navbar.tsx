@@ -402,7 +402,7 @@ export default function Navbar() {
             text-white shadow-md
             sm:h-14 sm:w-14 sm:text-xl
           ">
-            MDAS
+            DAS
           </div>
 
           <div className="max-w-[190px] sm:max-w-none">
@@ -412,7 +412,7 @@ export default function Navbar() {
               leading-5 text-white
               sm:text-base lg:text-lg
             ">
-              Multiple Documents
+              Documents
               <br className="hidden sm:block" />
               <span className="sm:hidden"> </span>
               Analysis System With NLP and Gen AI

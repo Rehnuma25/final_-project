@@ -159,13 +159,13 @@ export default function LoginPage() {
         {/* Logo */}
         <div className="flex justify-center mb-5">
           <div className="w-20 h-20 rounded-full bg-gradient-to-r from-blue-600 to-purple-600 flex items-center justify-center text-white text-2xl font-bold">
-            MDAS
+            DAS
           </div>
         </div>
 
         {/* Heading */}
         <h1 className="text-center text-4xl md:text-5xl font-extrabold text-indigo-600 leading-tight">
-          Multiple Documents Analysis System With NLP And Gen AI
+           Documents Analysis System With NLP And Gen AI
         </h1>
 
         <p className="text-center text-slate-500 text-lg mt-5 mb-8">

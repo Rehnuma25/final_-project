@@ -137,7 +137,9 @@ class OllamaService:
         )
 
         meta = re.compile(
-            r"^\s*(?:"
+            r"^\s*(?:[-•*]\s*)?(?:"
+            r"okay,?|ok,|wait,?|hmm,?|alright,?|so,\s|but\s+the\s+user|"
+            r"the\s+user\s+(?:is|wants|asks|also)|the\s+evidence\s+(?:says|states|only|mentions|doesn)|"
             r"first,?\s+i\s+(?:need|have)|"
             r"i\s+(?:need|have)\s+to\s+(?:answer|review|check)|"
             r"let\s+me\s+(?:review|check|think|analy[sz]e)|"
@@ -171,19 +173,24 @@ class OllamaService:
             system_prompt.strip()
             + "\n\nOUTPUT POLICY: Respond with only the final answer as short "
             "bullet points (one fact per line, starting with '- '). No preamble, "
-            "planning, reasoning, question repetition, or closing remarks. "
             "Cover every file and every requested item completely. "
-            "Never fabricate unsupported facts."
+            "Never fabricate unsupported facts. "
+            "Do NOT think aloud. Never start a line with Okay, Wait, So, Hmm, "
+            "'The user' or 'The evidence'. Start directly with the first fact. "
+            "If an asked item is not in the evidence, write '- <item>: not found'."
         )
 
         raw = cls._request_chat(
             system_prompt=concise_system,
             user_prompt=user_prompt,
-            num_predict=1200,
+            num_predict=500,
             temperature=0.0,
         )
 
-        return cls._concise_answer(raw)
+        answer = cls._concise_answer(raw)
+        if not answer:
+            raise RuntimeError("Model produced only reasoning, no answer.")
+        return answer
 
     @classmethod
     def answer_from_documents(

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -11,7 +12,6 @@ const PLAN_LABELS: Record<string, string> = {
   plus: "Plus",
   premium: "Premium",
 };
-import { usePathname } from "next/navigation";
 
 type UserRole = "admin" | "manager" | "employee";
 
@@ -55,7 +55,10 @@ const menuSections: MenuSection[] = [
   },
   {
     title: "SYSTEM",
-    items: [{ name: "Settings", path: "/settings", roles: ["admin"] }],
+    items: [
+      { name: "Settings", path: "/settings", roles: ["admin"] },
+      { name: "Settings", path: "/manager/settings", roles: ["manager"] },
+    ],
   },
 ];
 
@@ -70,7 +73,13 @@ export default function Sidebar({ role }: { role: UserRole }) {
   const dashboardHref = getDashboardHref(role);
   const [plan, setPlan] = useState<string>("free");
 
+  // প্ল্যান ও Upgrade শুধু ইউজার (employee) রোলের জন্য
+  const showPlan = role === "employee";
+
   useEffect(() => {
+    // Admin / Manager এর জন্য প্ল্যান লোড করার দরকার নেই
+    if (!showPlan) return;
+
     function loadPlan() {
       const token = localStorage.getItem("token");
       if (!token) return;
@@ -80,15 +89,18 @@ export default function Sidebar({ role }: { role: UserRole }) {
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          const p = String(d?.plan ?? d?.plan_name ?? d?.name ?? "free").toLowerCase();
+          const p = String(
+            d?.plan ?? d?.plan_name ?? d?.name ?? "free"
+          ).toLowerCase();
           setPlan(p in PLAN_LABELS ? p : "free");
         })
         .catch(() => {});
     }
+
     loadPlan();
-    window.addEventListener("focus", loadPlan);   // পেমেন্টের পর ফিরলে আপডেট হবে
+    window.addEventListener("focus", loadPlan); // পেমেন্টের পর ফিরলে আপডেট হবে
     return () => window.removeEventListener("focus", loadPlan);
-  }, []);
+  }, [showPlan]);
 
   const displayName =
     role === "admin" ? "Admin" : role === "employee" ? "User 1" : "Manager 2";
@@ -145,7 +157,7 @@ export default function Sidebar({ role }: { role: UserRole }) {
 
                   return (
                     <Link
-                      key={item.name}
+                      key={item.path}
                       href={itemPath}
                       className={`block rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200 ${
                         isActive
@@ -163,7 +175,7 @@ export default function Sidebar({ role }: { role: UserRole }) {
         </div>
       </nav>
 
-            {/* USER + PLAN */}
+      {/* USER INFO */}
       <div className="border-t border-white/15 p-4">
         <div className="flex items-center gap-3 rounded-xl bg-white/10 px-3 py-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/25 text-xs font-bold">
@@ -172,12 +184,17 @@ export default function Sidebar({ role }: { role: UserRole }) {
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{displayName}</p>
-            <p className="text-xs font-semibold text-blue-100">
-              {PLAN_LABELS[plan] ?? "Free"}
-            </p>
+
+            {/* প্ল্যানের নাম: শুধু ইউজারের জন্য */}
+            {showPlan && (
+              <p className="text-xs font-semibold text-blue-100">
+                {PLAN_LABELS[plan] ?? "Free"}
+              </p>
+            )}
           </div>
 
-          {plan !== "premium" && (
+          {/* Upgrade বাটন: শুধু ইউজারের জন্য, Premium হলে লুকানো */}
+          {showPlan && plan !== "premium" && (
             <Link
               href="/pricing"
               className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#2563eb] hover:bg-blue-50"
@@ -186,7 +203,10 @@ export default function Sidebar({ role }: { role: UserRole }) {
             </Link>
           )}
         </div>
-        <p className="mt-2 px-1 text-[10px] text-blue-100/70">{roleDescription}</p>
+
+        <p className="mt-2 px-1 text-[10px] text-blue-100/70">
+          {roleDescription}
+        </p>
       </div>
     </aside>
   );

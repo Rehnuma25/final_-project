@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -6,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     String,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -110,6 +110,13 @@ class User(Base):
 
     ranking_display_name: Mapped[str | None] = mapped_column(
         String(100),
+        nullable=True,
+    )
+
+    # MANAGER-ASSIGNED RANK (None = Auto)
+
+    manual_rank: Mapped[int | None] = mapped_column(
+        Integer,
         nullable=True,
     )
 

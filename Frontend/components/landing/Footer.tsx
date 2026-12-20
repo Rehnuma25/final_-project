@@ -108,7 +108,7 @@ export default function Footer() {
               sm:text-3xl
               lg:text-4xl
             ">
-              Multiple Documents Analysis System
+               Documents Analysis System
               <br className="hidden sm:block" />
               <span className="text-[#0874CC]">
                 {" "}with NLP and Generative AI
@@ -278,7 +278,7 @@ export default function Footer() {
               text-blue-100/75
               sm:text-sm
             ">
-              © 2026 Multiple Documents Analysis System.
+              © 2026 Documents Analysis System.
               All Rights Reserved.
             </p>
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta
-from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
@@ -13,7 +12,7 @@ from app.models.investigation import Investigation
 
 FREE_DOCUMENT_LIMIT = 8
 
-# doc_limit None = unlimited. Change prices and limits here.
+# doc_limit = প্রতি কেনাকাটায় কতটা ডকুমেন্ট পাবেন
 PLANS: dict[str, dict[str, Any]] = {
     "free": {
         "id": "free", "name": "Free", "price": 0, "days": 0,
@@ -23,29 +22,29 @@ PLANS: dict[str, dict[str, Any]] = {
     },
     "go": {
         "id": "go", "name": "Go", "price": 199, "days": 30,
-        "doc_limit": 2,
+        "doc_limit": 5,
         "tagline": "For individuals",
         "features": [
-            "2 documents per purchase", "AI document chat with citations",
+            "5 documents per purchase", "AI document chat with citations",
             "Evidence & risk scoring", "PDF / DOCX / Excel reports",
         ],
     },
     "plus": {
         "id": "plus", "name": "Plus", "price": 499, "days": 30,
-        "doc_limit": 2,
+        "doc_limit": 5,
         "tagline": "For small teams", "popular": True,
         "features": [
-            "2 documents per purchase", "Everything in Go",
+            "5 documents per purchase", "Everything in Go",
             "Human review workflow", "Priority processing",
             "Analytics dashboard",
         ],
     },
     "premium": {
         "id": "premium", "name": "Premium", "price": 999, "days": 30,
-        "doc_limit": 3,
+        "doc_limit": 7,
         "tagline": "For organizations",
         "features": [
-            "3 documents per purchase", "Everything in Plus",
+            "7 documents per purchase", "Everything in Plus",
             "Admin audit logs", "Dedicated support",
         ],
     },
@@ -88,6 +87,11 @@ def ensure_billing_tables(db: Session) -> None:
         "ALTER TABLE user_subscriptions "
         "ADD COLUMN IF NOT EXISTS doc_baseline INTEGER NOT NULL DEFAULT 0"
     ))
+    # নতুন: এই কেনাকাটায় মোট কতটা ডকুমেন্ট পাওনা (বাকি থাকা আগের ডকুমেন্টসহ)
+    db.execute(text(
+        "ALTER TABLE user_subscriptions "
+        "ADD COLUMN IF NOT EXISTS doc_quota INTEGER NULL"
+    ))
     db.commit()
     _TABLES_READY = True
 
@@ -106,26 +110,50 @@ def count_user_documents(db: Session, user_id: int) -> int:
     )
 
 
-def get_active_plan(db: Session, user_id: int) -> tuple[dict[str, Any], datetime | None]:
+def _state(db: Session, user_id: int) -> dict[str, Any]:
+    """প্ল্যান, এই প্ল্যানে কতটা ব্যবহার হয়েছে, আর মোট কতটা পাওনা।"""
     ensure_billing_tables(db)
+    total = count_user_documents(db, user_id)
+
     row = db.execute(
         text("""
-            SELECT plan_id, expires_at FROM user_subscriptions
-            WHERE user_id = :uid AND status = 'active' AND expires_at > :now
-            ORDER BY expires_at DESC LIMIT 1
+            SELECT plan_id, expires_at, doc_baseline, doc_quota
+            FROM user_subscriptions
+            WHERE user_id = :uid AND status = 'active'
+            ORDER BY id DESC LIMIT 1
         """),
-        {"uid": user_id, "now": datetime.utcnow()},
+        {"uid": user_id},
     ).first()
 
-    if row and row[0] in PLANS:
-        return PLANS[row[0]], row[1]
-    return PLANS["free"], None
+    if row and row[0] in PLANS and row[0] != "free":
+        plan = PLANS[row[0]]
+        baseline = int(row[2] or 0)
+        quota = int(row[3]) if row[3] is not None else int(plan["doc_limit"])
+        return {
+            "plan": plan,
+            "expires_at": row[1],
+            "used": max(total - baseline, 0),
+            "limit": quota,
+        }
+
+    return {
+        "plan": PLANS["free"],
+        "expires_at": None,
+        "used": total,
+        "limit": FREE_DOCUMENT_LIMIT,
+    }
+
+
+def get_active_plan(db: Session, user_id: int) -> tuple[dict[str, Any], datetime | None]:
+    state = _state(db, user_id)
+    return state["plan"], state["expires_at"]
 
 
 def get_usage(db: Session, user: Any) -> dict[str, Any]:
-    plan, expires_at = get_active_plan(db, int(user.id))
-    used = count_user_documents(db, int(user.id))
-    limit = None if is_admin(user) else plan["doc_limit"]
+    state = _state(db, int(user.id))
+    plan = state["plan"]
+    used = state["used"]
+    limit = None if is_admin(user) else state["limit"]
 
     return {
         "plan_id": plan["id"],
@@ -135,14 +163,14 @@ def get_usage(db: Session, user: Any) -> dict[str, Any]:
         "unlimited": limit is None,
         "remaining": None if limit is None else max(limit - used, 0),
         "limit_reached": limit is not None and used >= limit,
-        "expires_at": expires_at.isoformat() if expires_at else None,
+        "expires_at": state["expires_at"].isoformat() if state["expires_at"] else None,
     }
 
 
 def enforce_document_limit(db: Session, user: Any, incoming: int = 0) -> None:
     """
-    incoming = 0 : creating a chat (blocked once the limit is reached)
-    incoming = N : uploading N files (blocked if used + N would pass the limit)
+    incoming = 0 : চ্যাট খোলা (লিমিট শেষ হলে আটকাবে)
+    incoming = N : N টা ফাইল আপলোড (used + N লিমিট পার করলে আটকাবে)
     """
     usage = get_usage(db, user)
     limit = usage["limit"]
@@ -154,7 +182,6 @@ def enforce_document_limit(db: Session, user: Any, incoming: int = 0) -> None:
     if not blocked:
         return
 
-    
     plan_name = usage["plan_name"]
     if plan_name == "Free":
         msg = (f"You have used {used} of {limit} documents on the Free plan. "
@@ -175,8 +202,8 @@ def enforce_document_limit(db: Session, user: Any, incoming: int = 0) -> None:
             "upgrade_url": "/pricing",
         },
     )
-    
-    
+
+
 def create_transaction(db: Session, user_id: int, plan: dict, method: str,
                        instrument: str | None, mode: str) -> str:
     ensure_billing_tables(db)
@@ -209,12 +236,18 @@ def mark_transaction(db: Session, reference: str, status: str) -> None:
 def activate_plan(db: Session, user_id: int, plan_id: str) -> None:
     plan = PLANS[plan_id]
     ensure_billing_tables(db)
-    baseline = count_user_documents(db, user_id)   # এখান থেকে নতুন গণনা শুরু
+
+    state = _state(db, user_id)
+    carry = max(state["limit"] - state["used"], 0)      # আগের বাকি ডকুমেন্ট হারাবে না
+    quota = int(plan["doc_limit"]) + carry
+    baseline = count_user_documents(db, user_id)        # এখান থেকে নতুন গণনা শুরু
+
     db.execute(text("UPDATE user_subscriptions SET status='replaced' "
                     "WHERE user_id = :u AND status = 'active'"), {"u": user_id})
     db.execute(text("""
-        INSERT INTO user_subscriptions (user_id, plan_id, status, expires_at, doc_baseline)
-        VALUES (:u, :p, 'active', :e, :b)
-    """), {"u": user_id, "p": plan_id, "b": baseline,
+        INSERT INTO user_subscriptions
+            (user_id, plan_id, status, expires_at, doc_baseline, doc_quota)
+        VALUES (:u, :p, 'active', :e, :b, :q)
+    """), {"u": user_id, "p": plan_id, "b": baseline, "q": quota,
            "e": datetime.utcnow() + timedelta(days=plan["days"])})
-    db.commit()   
+    db.commit()

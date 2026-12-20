@@ -160,6 +160,35 @@ class ChatService:
         r"|(?P<u>[\w\-. \u0980-\u09FF]{1,60}?)\s*$)",
         re.IGNORECASE,
     )
+    RENAME_TRIGGER = re.compile(
+        r"\brename\b|\bsave\s+(?:it\s+)?as\b|\bname\s+it\b|\bfile\s*name\b"
+        r"|রিনেম|রিনিউম|রিনেইম|নাম",
+        re.IGNORECASE,
+    )
+    REPORT_HINT = re.compile(r"report|download|রিপোর্ট|ডাউনলোড", re.IGNORECASE)
+
+    _QUOTED_NAME = re.compile(r"[\"“'‘]([^\"”'’]{1,80})[\"”'’]")
+    _EN_NAME = re.compile(
+        r"(?:\brename\b(?:\s+\S+){0,3}?\s+(?:to|as)"
+        r"|\bsave\s+(?:it\s+)?as"
+        r"|\bname\s+it(?:\s+as)?"
+        r"|\bfile\s*name\s*(?:is|=|:)?)"
+        r"\s+([^\s\"“”'‘’]+)",
+        re.IGNORECASE,
+    )
+    _BN_NAME_A = re.compile(
+        r"([^\s\"“”'‘’]+)\s*(?:নামে|নাম\s*দিয়ে|নামটি\s*দিয়ে)"
+    )
+    _BN_NAME_B = re.compile(r"নাম\s*[:=]?\s*([^\s\"“”'‘’]+)")
+    BN_NAME_STOP = {
+        "দাও", "দিন", "দিয়ে", "করো", "কর", "করে", "পরিবর্তন",
+        "বদলাও", "রাখো", "হবে", "কি", "কী", "কিঁ",
+    }
+    RENAME_TOKENS = {
+        "rename", "name", "file", "filename", "save", "this", "my", "new",
+        "রিনেম", "রিনিউম", "রিনেইম", "নাম", "নামে", "ফাইলের", "ফাইলটা",
+        "ফাইলটির", "ফাইলটি", "এই", "আমার", "নতুন",
+    }
     SCOPE_ALL = re.compile(
         r"all\s+(files|documents)|every\s+file|both\s+files|compare"
         r"|সব\s*(ফাইল|ডকুমেন্ট)|সবগুলো|তুলনা|পার্থক্য|কম্পেয়ার|কমপেয়ার",
@@ -247,15 +276,37 @@ class ChatService:
 
     @classmethod
     def extract_report_filename(cls, question: str) -> tuple[str | None, str]:
-        """'summarize and rename it as "Q3 Summary"' -> ('Q3 Summary', 'summarize and')"""
+        """'rename it as "Q3 Summary"' / 'abc নামে রিনেম করো' -> (name, rest of message)"""
         q = question or ""
-        m = cls.RENAME_PATTERN.search(q)
-        if not m:
+        span, raw = None, None
+
+        m = cls._QUOTED_NAME.search(q)
+        if m and cls.RENAME_TRIGGER.search(q):
+            span, raw = m.span(), m.group(1)
+
+        if raw is None:
+            m = cls._EN_NAME.search(q)
+            if m:
+                span, raw = m.span(), m.group(1)
+
+        if raw is None:
+            m = cls._BN_NAME_A.search(q)
+            if m and m.group(1) not in cls.BN_NAME_STOP:
+                span, raw = m.span(), m.group(1)
+
+        if raw is None:
+            m = cls._BN_NAME_B.search(q)
+            if m and m.group(1) not in cls.BN_NAME_STOP:
+                span, raw = m.span(), m.group(1)
+
+        if raw is None:
             return None, q
-        name = (m.group("q") or m.group("u") or "").strip()
-        name = re.sub(r"\b(pdf|docx?|word|xlsx?|excel|csv|png)\s*$", "", name, flags=re.I)
+
+        name = re.sub(
+            r"\.(pdf|docx?|xlsx?|csv|txt|png|jpe?g|gif|zip)$", "", raw.strip(), flags=re.I
+        )
         name = re.sub(r"[\\/:*?\"<>|]+", "", name).strip(" .")
-        cleaned = (q[:m.start()] + " " + q[m.end():]).strip()
+        cleaned = (q[:span[0]] + " " + q[span[1]:]).strip()
         return (name or None), cleaned
     
     
@@ -1011,6 +1062,32 @@ class ChatService:
         except Exception as exc:
             print("[STRUCTURED ANSWER ERROR]", str(exc))
             return None
+        
+    @classmethod
+    def _keyword_sentences(cls, db: Session, chat_id: int, question: str, max_per_doc: int = 8):
+        """বাংলা প্রশ্নে ইংরেজি নাম থাকলে, সব attach করা ফাইল থেকে সেই নামের বাক্য খোঁজে।"""
+        if not re.search(r"[\u0980-\u09ff]", question or ""):
+            return []
+
+        phrases = re.findall(
+            r"[A-Za-z][A-Za-z0-9'’\-]*(?:\s+[A-Za-z][A-Za-z0-9'’\-]*)*",
+            question or "",
+        )
+        phrases = [p.strip() for p in phrases if len(p.strip()) >= 4]
+        if not phrases:
+            return []
+
+        found = []
+        for doc in cls._get_attached_documents(db, chat_id):
+            raw = str(doc.extracted_text or "")
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", raw) if s.strip()]
+            hits = [
+                s for s in sentences
+                if any(p.lower() in s.lower() for p in phrases)
+            ]
+            if hits:
+                found.append((doc, hits[:max_per_doc]))
+        return found    
         
     @classmethod
     def _overview_contexts(cls, documents, chat_id, latest_id):
@@ -1903,8 +1980,7 @@ DOCUMENT TYPES IN THIS CHAT:
 
         clean_answer = str(assistant_content or "").strip()
         clean_answer = re.sub(r"(?:\s*\[Search\s+\d+\])+\s*$", "", clean_answer).strip()
-        #bullet point 
-        if provider != "report-request":
+        if provider not in {"report-request", "rename"}:
             clean_answer = cls._bulletize(clean_answer)
 
         assistant_content = (
@@ -2029,6 +2105,69 @@ DOCUMENT TYPES IN THIS CHAT:
         return {"columns": cols, "filename": name} if cols else None
     
     @classmethod
+    def _handle_rename(
+        cls,
+        db: Session,
+        chat: Chat,
+        user_message: ChatMessage,
+        question: str,
+    ) -> dict[str, Any] | None:
+        """Pure 'rename' message -> rename the uploaded file. No RAG, no human review."""
+        if not cls.RENAME_TRIGGER.search(question or ""):
+            return None
+        # pdf/docx/report/download কথা থাকলে এটা report-এর নাম; report path-ই সামলাবে
+        if cls.detect_report_format(question) or cls.REPORT_HINT.search(question):
+            return None
+
+        new_name, cleaned = cls.extract_report_filename(question)
+        leftover = cls._terms(cls.strip_report_words(cleaned)) - cls.RENAME_TOKENS
+        if leftover:
+            return None            # আসলে সাধারণ প্রশ্ন, rename না
+
+        if not new_name:
+            return cls._save_and_return(
+                db=db, chat=chat, user_message=user_message,
+                assistant_content='Please give the new name, e.g. rename it as "my_file".',
+                citations=[], provider="rename",
+                confidence_label="Rename request",
+            )
+
+        attachment = (
+            db.query(ChatAttachment)
+            .filter(ChatAttachment.chat_id == chat.id)
+            .order_by(ChatAttachment.created_at.desc(), ChatAttachment.id.desc())
+            .first()
+        )
+        if attachment is None:
+            return cls._save_and_return(
+                db=db, chat=chat, user_message=user_message,
+                assistant_content="There is no uploaded file to rename. Upload a file first.",
+                citations=[], provider="rename",
+                confidence_label="Rename request",
+            )
+
+        old_name = str(attachment.filename or "file")
+        extension = Path(old_name).suffix            # .xlsx / .csv / .pdf ... অপরিবর্তিত থাকবে
+        final_name = (new_name[: 255 - len(extension)] + extension)
+
+        attachment.filename = final_name
+        db.add(attachment)
+        db.commit()
+
+        result = cls._save_and_return(
+            db=db, chat=chat, user_message=user_message,
+            assistant_content=f"File renamed: {old_name} -> {final_name}",
+            citations=[], provider="rename",
+            confidence_label="Rename request",
+        )
+        result["renamed_attachment"] = {
+            "attachment_id": attachment.id,
+            "document_id": attachment.document_id,
+            "filename": final_name,
+        }
+        return result
+    
+    @classmethod
     def process_message(
         cls,
         db: Session,
@@ -2082,6 +2221,10 @@ DOCUMENT TYPES IN THIS CHAT:
         db.add(user_message)
         db.commit()
         db.refresh(user_message)
+                # ---------------- STEP 0: RENAME (দ্রুত, RAG/review ছাড়া) ----------------
+        rename_result = cls._handle_rename(db, chat, user_message, question)
+        if rename_result is not None:
+            return rename_result
 
         # ---------------- STEP 1: DOCUMENTS + INDEX ----------------
 
@@ -2498,6 +2641,49 @@ DOCUMENT TYPES IN THIS CHAT:
                     evidence=[{"type": "analysis_assessment", "assessment": analysis_assessment}],
                     report_requested=report_requested,
                 )
+                
+                 # ---------------- STEP 3.9: KEYWORD SHORTCUT (বাংলা প্রশ্ন + ইংরেজি নাম) ----------------
+
+        keyword_hits = cls._keyword_sentences(db, chat_id, question)
+        if keyword_hits:
+            kw_citations = [
+                cls._doc_citation(doc, chat_id, i, "\n".join(sents), latest_id)
+                for i, (doc, sents) in enumerate(keyword_hits, start=1)
+            ]
+            evidence_text = "\n\n".join(
+                f"File: {doc.filename}\n" + "\n".join(sents)
+                for doc, sents in keyword_hits
+            )
+            try:
+                answer_text = cls._call_ollama([
+                    {"role": "system", "content": (
+                        "Answer the question using ONLY the evidence sentences. "
+                        "Reply in the same language as the question (Bangla), but keep "
+                        "names, titles and award names in English exactly as written. "
+                        "Write the filename on its own line ending with ':' and short "
+                        "bullets under it. Do not add anything that is not in the evidence."
+                    )},
+                    {"role": "user", "content": f"Question: {question}\n\nEVIDENCE:\n{evidence_text}"},
+                ])
+            except Exception as exc:
+                db.rollback()
+                print("[KEYWORD SHORTCUT] LLM failed, returning raw sentences:", repr(exc))
+                answer_text = "\n\n".join(
+                    f"{doc.filename}:\n" + "\n".join(sents)
+                    for doc, sents in keyword_hits
+                )
+
+            return cls._save_and_return(
+                db=db, chat=chat, user_message=user_message,
+                assistant_content=answer_text,
+                citations=kw_citations,
+                provider="keyword-shortcut",
+                confidence=0,
+                confidence_label="Matched sentences from the documents",
+                evidence=[{"type": "keyword_match",
+                           "documents": [d.filename for d, _ in keyword_hits]}],
+                report_requested=report_requested,
+            )       
             
         # ---------------- STEP 4: RAG RETRIEVAL ----------------
 

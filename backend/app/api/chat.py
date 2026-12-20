@@ -860,9 +860,7 @@ async def send_message_with_files(
         )
 
        
-    except Exception as e:
-            traceback.print_exc()         
-            raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
+    
 
     finally:
         for upload in files:

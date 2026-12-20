@@ -41,7 +41,7 @@ export default function Hero() {
           {/* Heading */}
           <h1 className="text-4xl font-extrabold leading-[1.15] tracking-tight text-[#10234f] sm:text-5xl lg:text-[58px]">
 
-            Multiple Documents Analysis System  
+             Documents Analysis System  
 
             <span className="mt-2 block bg-gradient-to-r from-[#0866df] to-[#2999ee] bg-clip-text text-transparent">
              With NLP And Gen AI
